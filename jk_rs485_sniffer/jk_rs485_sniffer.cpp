@@ -698,6 +698,21 @@ void JkRS485Sniffer::loop() {
             this->last_jk_rs485_pooling_trial_ = now;
             cell_info_sent = true;
           }
+          // ADDED: also request cell info (frame type 2) from the real master 0x00.
+          // The master only broadcasts its own cell info every ~5-6 s; actively
+          // requesting it during a silence window refreshes it every ~1 s if the
+          // master answers the trigger. Harmless (just an ignored frame) if not.
+          if (!cell_info_sent) {
+            const struct_rs485_network_node &master_node = this->rs485_network_node[0x00];
+            if (master_node.available &&
+                (now - master_node.last_request_sent) >= TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE &&
+                (master_node.last_cell_info_request_received_OK == 0 ||
+                 (now - master_node.last_cell_info_request_received_OK) >= TIME_BETWEEN_CELL_INFO_REQUESTS_MILLISECONDS)) {
+              this->send_request_to_slave(0x00, 2);
+              this->last_jk_rs485_pooling_trial_ = now;
+              cell_info_sent = true;
+            }
+          }
         }
 
         // The master never asks for the device info frame : request it from each slave that has
