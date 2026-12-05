@@ -191,7 +191,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint32_event(std::uint8
     return;
   }
 
-  if (rs485_network_node[slave_address].available || slave_address == 0) {
+  if (rs485_network_node[slave_address].available) {
     send_command_switch_or_number_to_slave_uint32(slave_address,third_element_of_frame,register_address,value);
   }
 
@@ -221,7 +221,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_int32_event(std::uint8_
     return;
   }
 
-  if (rs485_network_node[slave_address].available || slave_address == 0) {
+  if (rs485_network_node[slave_address].available) {
     send_command_switch_or_number_to_slave_int32(slave_address,third_element_of_frame,register_address,value);
   }
 
@@ -242,7 +242,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint16_event(std::uint8
     return;
   }
 
-  if (rs485_network_node[slave_address].available || slave_address == 0) {
+  if (rs485_network_node[slave_address].available) {
     send_command_switch_or_number_to_slave_uint16(slave_address,third_element_of_frame,register_address,value);
     rs485_network_node[slave_address].last_device_info_request_received_OK=0;
   }
@@ -297,7 +297,7 @@ bool JkRS485Sniffer::send_next_write_(void) {
     const PendingWrite pending = this->write_queue_.front();
     this->write_queue_.pop_front();
 
-    if (!this->rs485_network_node[pending.address].available && pending.address != 0) {
+    if (!this->rs485_network_node[pending.address].available) {
       ESP_LOGW(TAG, "Address 0x%02X no longer available, queued write dropped", pending.address);
       continue;
     }
@@ -317,8 +317,8 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint32(std::uint8_t 
   frame[0]  = slave_address ;                   // Slave Address
   frame[1]  = 0x10;                             // 
   frame[2]  = third_element_of_frame;           // 
-  frame[3]  = (register_address & 0x00FF) >> 0;                 // Register address low byte
-  frame[4]  = (register_address & 0xFF00) >> 8;                 // Register address high byte
+  frame[3]  = (register_address & 0x00FF) >> 0;                 // Register address
+  frame[4]  = 0x00;                             // 
   frame[5]  = 0x02;                             // 
   frame[6]  = 4;                                // Length of data in number of Bytes
   frame[7]  = (value & 0xFF000000) >> 24;       // Data Byte 1
@@ -342,9 +342,9 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint16(std::uint8_t 
 
   frame[0]  = slave_address ;                   // Slave Address
   frame[1]  = 0x10;                             // 
-  frame[2]  = third_element_of_frame;           // 
-  frame[3]  = (register_address & 0x00FF) >> 0; // Register address low byte
-  frame[4]  = (register_address & 0xFF00) >> 8; // Register address high byte
+  frame[2]  = third_element_of_frame;                      // 
+  frame[3]  = register_address;                 // Register address
+  frame[4]  = 0x00;                             // 
   frame[5]  = 0x01;                             // 
   frame[6]  = 2;                                // Length of data in number of Bytes
   frame[7]  = (value & 0xFF00) >> 8;            // Data Byte 1
@@ -368,8 +368,8 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_int32(std::uint8_t s
   frame[0]  = slave_address ;                   // Slave Address
   frame[1]  = 0x10;                             // 
   frame[2]  = third_element_of_frame;           // 
-  frame[3]  = (register_address & 0x00FF) >> 0; // Register address low byte
-  frame[4]  = (register_address & 0xFF00) >> 8; // Register address high byte
+  frame[3]  = register_address;                 // Register address
+  frame[4]  = 0x00;                             // 
   frame[5]  = 0x02;                             // 
   frame[6]  = 4;                                // Length of data in number of Bytes
   frame[7]  = (value & 0xFF000000) >> 24;       // Data Byte 1
