@@ -191,7 +191,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint32_event(std::uint8
     return;
   }
 
-  if (rs485_network_node[slave_address].available) {
+  if (rs485_network_node[slave_address].available || slave_address == 0) {
     send_command_switch_or_number_to_slave_uint32(slave_address,third_element_of_frame,register_address,value);
   }
 
@@ -221,7 +221,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_int32_event(std::uint8_
     return;
   }
 
-  if (rs485_network_node[slave_address].available) {
+  if (rs485_network_node[slave_address].available || slave_address == 0) {
     send_command_switch_or_number_to_slave_int32(slave_address,third_element_of_frame,register_address,value);
   }
 
@@ -242,7 +242,7 @@ void JkRS485Sniffer::handle_bms2sniffer_switch_or_number_uint16_event(std::uint8
     return;
   }
 
-  if (rs485_network_node[slave_address].available) {
+  if (rs485_network_node[slave_address].available || slave_address == 0) {
     send_command_switch_or_number_to_slave_uint16(slave_address,third_element_of_frame,register_address,value);
     rs485_network_node[slave_address].last_device_info_request_received_OK=0;
   }
@@ -297,7 +297,7 @@ bool JkRS485Sniffer::send_next_write_(void) {
     const PendingWrite pending = this->write_queue_.front();
     this->write_queue_.pop_front();
 
-    if (!this->rs485_network_node[pending.address].available) {
+    if (!this->rs485_network_node[pending.address].available && pending.address != 0) {
       ESP_LOGW(TAG, "Address 0x%02X no longer available, queued write dropped", pending.address);
       continue;
     }
@@ -317,8 +317,8 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint32(std::uint8_t 
   frame[0]  = slave_address ;                   // Slave Address
   frame[1]  = 0x10;                             // 
   frame[2]  = third_element_of_frame;           // 
-  frame[3]  = (register_address & 0x00FF) >> 0;                 // Register address
-  frame[4]  = 0x00;                             // 
+  frame[3]  = (register_address & 0x00FF) >> 0;                 // Register address low byte
+  frame[4]  = (register_address & 0xFF00) >> 8;                 // Register address high byte
   frame[5]  = 0x02;                             // 
   frame[6]  = 4;                                // Length of data in number of Bytes
   frame[7]  = (value & 0xFF000000) >> 24;       // Data Byte 1
@@ -342,9 +342,9 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_uint16(std::uint8_t 
 
   frame[0]  = slave_address ;                   // Slave Address
   frame[1]  = 0x10;                             // 
-  frame[2]  = third_element_of_frame;                      // 
-  frame[3]  = register_address;                 // Register address
-  frame[4]  = 0x00;                             // 
+  frame[2]  = third_element_of_frame;           // 
+  frame[3]  = (register_address & 0x00FF) >> 0; // Register address low byte
+  frame[4]  = (register_address & 0xFF00) >> 8; // Register address high byte
   frame[5]  = 0x01;                             // 
   frame[6]  = 2;                                // Length of data in number of Bytes
   frame[7]  = (value & 0xFF00) >> 8;            // Data Byte 1
@@ -368,8 +368,8 @@ void JkRS485Sniffer::send_command_switch_or_number_to_slave_int32(std::uint8_t s
   frame[0]  = slave_address ;                   // Slave Address
   frame[1]  = 0x10;                             // 
   frame[2]  = third_element_of_frame;           // 
-  frame[3]  = register_address;                 // Register address
-  frame[4]  = 0x00;                             // 
+  frame[3]  = (register_address & 0x00FF) >> 0; // Register address low byte
+  frame[4]  = (register_address & 0xFF00) >> 8; // Register address high byte
   frame[5]  = 0x02;                             // 
   frame[6]  = 4;                                // Length of data in number of Bytes
   frame[7]  = (value & 0xFF000000) >> 24;       // Data Byte 1
@@ -697,6 +697,21 @@ void JkRS485Sniffer::loop() {
             this->send_request_to_slave(0x01, 2);
             this->last_jk_rs485_pooling_trial_ = now;
             cell_info_sent = true;
+          }
+          // ADDED: also request cell info (frame type 2) from the real master 0x00.
+          // The master only broadcasts its own cell info every ~5-6 s; actively
+          // requesting it during a silence window refreshes it every ~1 s if the
+          // master answers the trigger. Harmless (just an ignored frame) if not.
+          if (!cell_info_sent) {
+            const struct_rs485_network_node &master_node = this->rs485_network_node[0x00];
+            if (master_node.available &&
+                (now - master_node.last_request_sent) >= TIME_BETWEEN_CONSECUTIVE_REQUEST_SENDINGS_TO_SAME_SLAVE &&
+                (master_node.last_cell_info_request_received_OK == 0 ||
+                 (now - master_node.last_cell_info_request_received_OK) >= TIME_BETWEEN_CELL_INFO_REQUESTS_MILLISECONDS)) {
+              this->send_request_to_slave(0x00, 2);
+              this->last_jk_rs485_pooling_trial_ = now;
+              cell_info_sent = true;
+            }
           }
         }
 
