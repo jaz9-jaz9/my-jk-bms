@@ -69,6 +69,19 @@ static const uint8_t MAX_MISSED_REQUESTS = 3;
 // Writes waiting for a bus silence : 15 BMSs in broadcast mode take 15 entries per change
 static const size_t WRITE_QUEUE_MAX_SIZE = 32;
 
+// Mode 1 burst avoidance : the real master (0x00) emits its own cell + settings
+// frames and then requests cell + settings from slave 0x01, four 308-byte frames
+// about 200 ms apart, once per scan cycle. Anything the ESP transmits in the gaps
+// collides with the next frame of that burst (the master's settings frame was
+// being destroyed this way). The ESP may therefore only speak while the master
+// is scanning absent addresses 0x02..0x0D; 0x0E/0x0F stay quiet so a slave reply
+// cannot run into the start of the next burst.
+static uint32_t burst_inhibit_until_ms = 0;
+static bool master_scan_window_open = false;
+static bool burst_gate_open(uint32_t now) {
+  return master_scan_window_open && (int32_t) (now - burst_inhibit_until_ms) >= 0;
+}
+
 // Result of one manage_rx_buffer_() pass
 enum RxParseResult : uint8_t {
   RX_NO_DATA = 0,
@@ -635,8 +648,9 @@ void JkRS485Sniffer::loop() {
       //CAN TX REQUEST IF NEEDED
 
       // Pending writes go first, in both modes : one frame per silence, the polling
-      // resumes once the queue is empty
-      if (this->send_next_write_()) {
+      // resumes once the queue is empty. In Mode 1 a write waits for the master's
+      // absent-address scan window, like every other ESP transmission.
+      if ((this->act_as_master || burst_gate_open(now)) && this->send_next_write_()) {
         return;
       }
 
@@ -685,7 +699,12 @@ void JkRS485Sniffer::loop() {
         }
 
       } else {
-        //SPEAK WHEN A MASTER IS IN THE NETWORK
+        //SPEAK WHEN A MASTER IS IN THE NETWORK, but only inside the absent-address
+        //scan window : speaking in the gaps of the master's frame burst collides
+        //with the next burst frame.
+        if (!burst_gate_open(now)) {
+          return;
+        }
         // Actively query slave 0x01 for cell info (frame_type=2) during bus silence windows
         bool cell_info_sent = false;
         if (now - this->last_jk_rs485_pooling_trial_ > TIME_BEFORE_NEXT_POOLING_MILLISENCONDS) {
@@ -881,6 +900,14 @@ uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
     ESP_LOGI(TAG, "REAL master is speaking to address 0x%02X (request)", address);
     this->rs485_network_node[0].last_message_received = now;
     this->detected_master_activity_now();
+    if (address == 0x01 || address >= 0x0E) {
+      // Burst section (master frames + slave 0x01 frames) or the quiet run-up to it
+      master_scan_window_open = false;
+      burst_inhibit_until_ms = millis() + 1200;
+    } else if (address >= 0x02) {
+      // Master is scanning absent addresses : safe for the ESP to speak
+      master_scan_window_open = true;
+    }
     this->set_node_availability(0, 1);
     erase_prefix(request_size);
     result = RX_PARSED_REQUEST;
@@ -937,6 +964,13 @@ uint8_t JkRS485Sniffer::manage_rx_buffer_(void) {
       erase_prefix(index_next);
       result = RX_CHECKSUM_FAIL;
       return true;
+    }
+
+    // A frame from the master or slave 0x01 means the burst is in progress :
+    // stay quiet until it is over.
+    if (address <= 0x01) {
+      master_scan_window_open = false;
+      burst_inhibit_until_ms = millis() + 1200;
     }
 
     // The address is a raw byte from the wire, only range-checked below
